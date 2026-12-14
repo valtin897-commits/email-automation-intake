@@ -22,7 +22,12 @@ body { margin: 0; background: var(--cream); color: var(--ink); font: 17px/1.55 v
 
 .shell { max-width: 1120px; margin: 0 auto; padding: 20px 20px 40px; }
 .top { margin-bottom: 20px; }
+.back-row { margin: 0 0 14px; }
+.back-services { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1.5px solid var(--forest); border-radius: 99px; font: 600 1rem/1 var(--sans); color: var(--forest); text-decoration: none; }
+.back-services:hover { background: var(--sage-soft); }
+.back-services:focus-visible { outline: 3px solid var(--forest); outline-offset: 3px; }
 .brand { margin: 0 0 10px; font: 600 .8rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--forest); }
+.lede { margin: 0 0 14px; max-width: 46rem; color: var(--ink, #1f2a24); font-size: 1.02rem; line-height: 1.5; }
 .device-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 14px; background: var(--sage-soft); border-radius: 12px; font-size: .9rem; color: var(--forest-deep); }
 .device-note .dot { flex: none; width: 8px; height: 8px; margin-top: 8px; border-radius: 50%; background: var(--forest); }
 

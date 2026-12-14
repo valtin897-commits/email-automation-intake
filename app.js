@@ -4,7 +4,7 @@
   var SPEC = window.INTAKE_SPEC;
   var STEPS = SPEC.steps;
   var REVIEW = STEPS.length, DONE = STEPS.length + 1;
-  var DRAFT_KEY = 'automation-studio-intake-draft-v1';
+  var DRAFT_KEY = 'email-automation-quote-brief-generic-v2';
   var EXCLUSIVE = ['not_sure', 'none'];
   var EMAIL_RE = /^[^\s@<>"',;:()\[\]\\]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
@@ -14,7 +14,7 @@
   var state = { answers: {}, step: 0, idem: newKey(), submitted: null, returnToReview: false, savedAt: null };
   var errors = {};
   var storageOk = true;
-  var saveTimer = null;
+  var saveTimer = null, dirty = false;
   
   // ---------------------------------------------------------------- helpers
   function h(tag, attrs) {
@@ -107,25 +107,40 @@
 
   // ---------------------------------------------------------------- brief + export
   function briefText(answers, reference) {
-    var lines = [SPEC.brand.name + ' - Email automation intake brief'];
+    var lines = [SPEC.brand.name + ' (for a quote and build setup)',
+      'Nothing here is a quote, an approval or a commitment. “TBD” means the client chose “Not sure yet”. “MISSING” means no answer was given.'];
     if (reference) lines.push('Reference: ' + reference);
     STEPS.forEach(function (s, i) {
       lines.push('', (i + 1) + '. ' + s.label);
       s.questions.forEach(function (q) {
         if (!isVisible(q, answers)) return;
         var v = answers[q.id], shown;
-        if (isEmpty(v)) shown = 'Not answered';
-        else if (Array.isArray(v)) shown = v.map(function (x) { return optLabel(q, x); }).join(', ');
-        else shown = optLabel(q, v);
+        if (isEmpty(v)) shown = 'MISSING (not answered)';
+        else if (Array.isArray(v)) shown = v.map(function (x) { return x === 'not_sure' ? 'TBD (not sure yet)' : optLabel(q, x); }).join(', ');
+        else shown = v === 'not_sure' ? 'TBD (not sure yet)' : optLabel(q, v);
         lines.push((q.label + ': ' + shown).replace(/\n/g, '\n   '));
       });
     });
     return lines.join('\n') + '\n';
   }
+  function textOf(q, v) {
+    return Array.isArray(v) ? v.map(function (x) { return optLabel(q, x); }).join(', ') : optLabel(q, v);
+  }
   function exportJson() {
+    var a = cleanAnswers(), readable = [], tbd = [], missing = [];
+    STEPS.forEach(function (s) {
+      s.questions.forEach(function (q) {
+        if (!isVisible(q, a)) return;
+        var v = a[q.id];
+        if (isEmpty(v)) missing.push(q.id);
+        else if (v === 'not_sure' || (Array.isArray(v) && v.indexOf('not_sure') !== -1)) tbd.push(q.id);
+        readable.push({ section: s.label, id: q.id, question: q.label, answer: isEmpty(v) ? null : textOf(q, v) });
+      });
+    });
     return JSON.stringify({
-      schema: 'automation-studio-intake/1', brand: SPEC.brand.name,
-      exportedAt: new Date().toISOString(), emailSent: false, answers: cleanAnswers()
+      schema: 'email-automation-quote-brief/2', brand: SPEC.brand.name,
+      exportedAt: new Date().toISOString(), emailSent: false, quoteIsFinal: false, approvals: 'none',
+      answers: a, readable: readable, tbd: tbd, missing: missing
     }, null, 2);
   }
   function download(name, text, type) {
@@ -152,21 +167,22 @@
   }
   function saveDraft() {
     clearTimeout(saveTimer);
+    dirty = false;
     state.savedAt = new Date().toISOString();
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        v: 1, answers: state.answers, step: state.step, idem: state.idem,
+        v: 2, answers: state.answers, step: state.step, idem: state.idem,
         submitted: state.submitted, savedAt: state.savedAt
       }));
       storageOk = true;
     } catch (e) { storageOk = false; }
     updateDeviceNote();
   }
-  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveDraft, 150); }
+  function scheduleSave() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(saveDraft, 150); }
   function loadDraft() {
     var d;
     try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) { return false; }
-    if (!d || d.v !== 1) return false;
+    if (!d || d.v !== 2) return false;
     state.answers = sanitize(d.answers);
     state.step = Math.min(Math.max(parseInt(d.step, 10) || 0, 0), DONE);
     if (typeof d.idem === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(d.idem)) state.idem = d.idem;
@@ -179,6 +195,7 @@
   }
   function resetAll() {
     clearTimeout(saveTimer);
+    dirty = false;
     deleteDraft();
     state = { answers: {}, step: 0, idem: newKey(), submitted: null, returnToReview: false, savedAt: null };
     errors = {};
@@ -195,7 +212,7 @@
     } else {
       span.appendChild(document.createTextNode('Your answers are saved '));
       span.appendChild(h('strong', { text: 'on this device only' }));
-      span.appendChild(document.createTextNode(' while you fill this in. Nothing is sent anywhere. At the end you download your brief and send the file back to the person who shared this form.'));
+      span.appendChild(document.createTextNode(' while you fill this in. Nothing is sent or submitted. When you finish, you download your brief and send the file back to the person who shared this form.'));
     }
   }
 
@@ -249,7 +266,7 @@
 
   function renderInput(q) {
     var id = 'f-' + q.id, el, v = state.answers[q.id] || '';
-    if (q.type === 'longtext') el = h('textarea', { id: id, rows: '3', maxlength: q.max });
+    if (q.type === 'longtext') el = h('textarea', { id: id, rows: String(q.rows || 3), maxlength: q.max, placeholder: q.placeholder });
     else if (q.type === 'select') {
       el = h('select', { id: id }, h('option', { value: '', text: 'Choose a time zone…' }));
       q.options.forEach(function (o) { el.appendChild(h('option', { value: o[0], text: o[1] })); });
@@ -336,16 +353,15 @@
     var root = $('screen'), a = cleanAnswers();
     clear(root);
     var sec = h('section', { class: 'step enter review', 'aria-labelledby': 'step-title' },
-      h('h1', { id: 'step-title', tabindex: '-1', text: 'Here’s your brief' }),
-      h('p', { class: 'intro', text: 'Read it through. Use Edit on any section to change an answer.' }));
+      h('h1', { id: 'step-title', tabindex: '-1', text: 'Here’s your project brief' }),
+      h('p', { class: 'intro', text: 'Read it through. Use Edit on any section to change an answer. Anything left blank will be marked as missing, and “Not sure yet” as to be decided. That’s fine.' }));
     STEPS.forEach(function (s, i) {
       var dl = h('dl');
       s.questions.forEach(function (q) {
         if (!isVisible(q, a)) return;
         var v = a[q.id], dd = h('dd');
         if (isEmpty(v)) { dd.className = 'muted'; dd.textContent = 'Not answered'; }
-        else if (Array.isArray(v)) dd.textContent = v.map(function (x) { return optLabel(q, x); }).join(', ');
-        else dd.textContent = optLabel(q, v);
+        else dd.textContent = textOf(q, v);
         dl.appendChild(h('dt', { text: q.label }));
         dl.appendChild(dd);
       });
@@ -367,9 +383,9 @@
       h('h2', { text: 'Download your brief' }),
       h('p', { id: 'share-note', text: 'Nothing has been sent. Your answers stay on this device. Download your brief, then send the downloaded file back to the person who shared this form.' }),
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'btn primary', id: 'dl-txt', text: 'Download your brief', onclick: function () { if (!guard()) return; download('automation-intake-brief.txt', briefText(cleanAnswers()), 'text/plain'); status.textContent = 'Brief downloaded. Now send that file to the person who shared this form.'; } })),
+        h('button', { type: 'button', class: 'btn primary', id: 'dl-txt', text: 'Download your brief', onclick: function () { if (!guard()) return; download('email-automation-brief.txt', briefText(cleanAnswers()), 'text/plain'); status.textContent = 'Brief downloaded. Now send that file to the person who shared this form.'; } })),
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'btn ghost', id: 'dl-json', text: 'Download JSON', onclick: function () { if (!guard()) return; download('automation-intake.json', exportJson(), 'application/json'); status.textContent = 'JSON downloaded.'; } }),
+        h('button', { type: 'button', class: 'btn ghost', id: 'dl-json', text: 'Download JSON', onclick: function () { if (!guard()) return; download('email-automation-brief.json', exportJson(), 'application/json'); status.textContent = 'JSON downloaded.'; } }),
         h('button', { type: 'button', class: 'btn ghost', id: 'copy', text: 'Copy brief', onclick: function () {
           if (!guard()) return;
           var t = briefText(cleanAnswers());
@@ -466,9 +482,10 @@
     function node(title, detail) {
       flow.appendChild(h('li', { class: detail ? 'on' : '' }, h('span', { class: 'node-title', text: title }), h('span', { class: 'node-detail', text: detail || 'Still to decide' })));
     }
-    var aud = [lab('audienceType'), lab('volume') ? 'about ' + lab('volume') : null].filter(Boolean).join(', ');
+    var aud = [lab('audienceType'), lab('listSize') ? 'about ' + lab('listSize') : null].filter(Boolean).join(', ');
     node('Audience', aud);
-    node('Starts when', lab('trigger'));
+    node('Automations', lab('workflowCount') ? lab('workflowCount') + (a.workflowDetails ? ' (described)' : '') : (a.workflowDetails ? 'Described' : null));
+    node('Main one starts when', lab('trigger'));
     var seq = [lab('emailCount'), lab('delays') ? 'spaced: ' + lab('delays') : null, lab('window') ? 'sent: ' + lab('window') : null, a.timezone ? 'time zone: ' + lab('timezone') : null].filter(Boolean).join(' · ');
     node('Email sequence', seq);
     if (a.useAI === 'yes') node('Human check', lab('aiApproval'));
@@ -481,7 +498,7 @@
 
   // ---------------------------------------------------------------- boot
   function boot() {
-    document.title = SPEC.brand.name + ' · Email automation intake';
+    document.title = SPEC.brand.name;
     $('brand').textContent = SPEC.brand.name;
     var mq = window.matchMedia('(min-width: 960px)');
     function syncPreview() { $('preview').open = mq.matches; $('preview').classList.toggle('fixed-open', mq.matches); }
@@ -497,6 +514,12 @@
       askConfirm('Clear this draft?', 'This removes the answers saved on this device. It can’t be undone.', 'Clear draft', 'Keep my draft', resetAll);
     });
     $('confirm').addEventListener('click', function (e) { if (e.target === $('confirm')) $('confirm').close('cancel'); });
+
+    // Leaving the page (e.g. Back to services) must not lose text typed in the last moment.
+    function flush() { if (dirty) saveDraft(); }
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flush(); });
+    $('back-services').addEventListener('click', flush);
 
     var resumed = loadDraft();
     if (resumed && !state.submitted) {
